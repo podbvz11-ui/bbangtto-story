@@ -1,0 +1,235 @@
+// 방송 진행 화면: 스트리머만 보는 조종석. 실제 화면과 소리는 방송 소스(브라우저 소스)에서 나간다.
+import { db } from './db.js';
+import { $, esc, fmtClock, toast, keepVisible } from './util.js';
+import { MediaStore } from './media.js';
+import { createStage, effectiveBgm, TYPES, EFFECTS, sceneLink, setCustomThemes } from './stage.js';
+import { connect } from './link.js';
+import { sourceHelp } from './source.js';
+import { bindKeys, paintHints, hint, openKeySettings } from './keys.js';
+
+export async function mountPresent(root, id) {
+  const story = await db.getStory(id);
+  if (!story) throw new Error('이야기를 찾을 수 없습니다.');
+  const media = await new MediaStore(id).load();
+  setCustomThemes(await db.listThemes());
+  document.title = `${story.title} — 진행 · 빵또스토리`;
+  const N = story.scenes.length;
+  let index = 0, revealed = false, black = false, bgmPaused = false, off = false;
+  let fxSound = localStorage.getItem('bbangtto.fxSound') !== '0';
+  let master = +(localStorage.getItem('bbangtto.master') ?? 0.8);
+  let t0 = null, stages = 0;
+
+  root.innerHTML = `
+    <header class="bar">
+      <a class="btn ghost" href="#/edit/${id}">← 편집</a>
+      <b class="ptitle">${esc(story.title)}</b>
+      <span class="grow"></span>
+      <span class="clock" title="클릭하면 0으로">00:00</span>
+      <span class="link dim"></span>
+      <button class="btn ghost" data-act="keys">단축키</button>
+      <button class="btn" data-act="black">암전 <span data-key="black"></span></button>
+      <button class="btn primary" data-act="source">방송 소스 연결</button>
+    </header>
+    <aside class="plist"><ol></ol></aside>
+    <main class="pmain">
+      <div class="now"><div class="tag">지금 방송에 나가는 화면</div><div class="pv pv-now"></div></div>
+      <div class="ctl">
+        <button class="btn big" data-act="prev">◀ 이전 <span data-key="prev"></span></button>
+        <div class="pos"></div>
+        <button class="btn big primary" data-act="next">다음 ▶ <span data-key="next"></span></button>
+      </div>
+      <div class="nsplit" title="위아래로 끌어서 메모 칸 크기 바꾸기"></div>
+      <div class="nbar"><span class="tag">진행 메모</span><span class="dim small">위 경계선을 끌면 칸 크기가 바뀝니다</span><span class="grow"></span>
+        <button class="btn sm" data-n="small" title="글자 작게">가−</button><button class="btn sm" data-n="big" title="글자 크게">가+</button><button class="btn sm" data-n="toggle"></button></div>
+      <div class="notes"></div>
+    </main>
+    <aside class="pside">
+      <div class="next"><div class="tag">다음 장면</div><div class="pv pv-next"></div><p class="nextcap dim"></p></div>
+      <section class="snd fxs">
+        <h4>특수 연출 <span class="dim">누르면 방송 화면에 바로</span></h4>
+        <div class="pad fxpad">
+          <button class="btn sm" data-act="tv"><span data-key="tv"></span><b class="tvlabel">📺 화면 끄기</b></button>
+          ${EFFECTS.map(([k, n]) => `<button class="btn sm" data-fx="${k}"><span data-key="fx_${k}"></span>${n}</button>`).join('')}
+        </div>
+        <label class="chk"><input type="checkbox" class="fxsound" ${fxSound ? 'checked' : ''}> 연출 효과음 <span class="dim">지지직·쿵·TV 소리</span></label>
+      </section>
+      <section class="snd">
+        <h4>소리 <span class="dim">방송 소스에서 재생</span></h4>
+        <div class="bgmnow"></div>
+        <div class="frow"><span>전체 음량</span><input type="range" class="master" min="0" max="1" step="0.02" value="${master}"></div>
+        <h4>효과음 패드 <span class="dim">누르면 바로 재생</span></h4>
+        <div class="pad"></div>
+      </section>
+      <p class="keys dim">모든 버튼은 키보드로도 누를 수 있습니다. 상단 <b>단축키</b>에서 키를 바꿀 수 있어요.</p>
+    </aside>`;
+
+  const ol = $('.plist ol', root), notes = $('.notes', root), pos = $('.pos', root);
+  const now = createStage($('.pv-now', root), { media, preview: true });
+  const nxt = createStage($('.pv-next', root), { media, preview: true });
+  now.setStory(story); nxt.setStory(story);
+
+  // ---- 진행 메모 칸: 크기와 글자 크기를 바꿀 수 있고, 다음에 열어도 그대로 ----
+  const NKEY = 'bbangtto.notes';
+  let nset = { frac: 0.4, fs: 20 };
+  try { nset = { ...nset, ...JSON.parse(localStorage.getItem(NKEY) || '{}') }; } catch { /* 기본값 사용 */ }
+  const pmain = $('.pmain', root);
+  function applyNotes(save = true) {
+    nset.frac = Math.max(0.14, Math.min(0.75, nset.frac));
+    nset.fs = Math.max(14, Math.min(36, nset.fs));
+    notes.style.height = (nset.frac * 100).toFixed(1) + '%';
+    notes.style.fontSize = nset.fs + 'px';
+    $('[data-n=toggle]', root).textContent = nset.frac >= 0.5 ? '메모 칸 보통으로' : '메모 칸 크게';
+    if (save) localStorage.setItem(NKEY, JSON.stringify(nset));
+  }
+  applyNotes(false);
+  $('.nbar', root).addEventListener('click', (e) => {
+    const k = e.target.dataset.n;
+    if (!k) return;
+    if (k === 'small') nset.fs -= 2;
+    if (k === 'big') nset.fs += 2;
+    if (k === 'toggle') nset.frac = nset.frac >= 0.5 ? 0.4 : 0.62;
+    applyNotes();
+  });
+  const nsplit = $('.nsplit', root);
+  nsplit.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    nsplit.setPointerCapture(e.pointerId);
+    const r = pmain.getBoundingClientRect(), y0 = e.clientY, f0 = nset.frac;
+    const move = (ev) => { nset.frac = f0 - (ev.clientY - y0) / r.height; applyNotes(false); };
+    const up = () => { nsplit.removeEventListener('pointermove', move); nsplit.removeEventListener('pointerup', up); applyNotes(); };
+    nsplit.addEventListener('pointermove', move);
+    nsplit.addEventListener('pointerup', up);
+  });
+
+  const typeName = (t) => TYPES.find((x) => x[0] === t)?.[1] || t;
+  ol.innerHTML = story.scenes.map((sc, i) => {
+    const lk = sceneLink(sc);
+    const th = lk ? lk.thumb || '' : sc.media?.[0] ? media.thumb(sc.media[0]) : '';
+    const text = sc.type === 'title' ? sc.title : sc.caption || sc.title;
+    return `<li data-i="${i}"><span class="no">${i + 1}</span><div class="th" ${th ? `style="background-image:url(${th})"` : ''}></div><b>${esc(text || typeName(sc.type))}</b></li>`;
+  }).join('');
+  const audios = media.list('audio');
+  $('.pad:not(.fxpad)', root).innerHTML = audios.length
+    ? audios.map((m, i) => `<button class="btn sm" data-sfx="${m.id}">${i < 9 ? `<span data-key="pad${i + 1}"></span>` : ''}${esc(m.name.replace(/\.[^.]+$/, ''))}</button>`).join('')
+    : '<span class="dim small">자료함에 올린 소리가 여기에 나타납니다.</span>';
+
+  // 접속하면 서버가 마지막 진행 상태를 먼저 알려 준다 → 새로고침해도 하던 장면에서 이어 간다
+  let ready = false, resume = null;
+  const link = connect('console', (m) => {
+    if (m.t === 'state' && !ready && !m.idle && m.storyId === id) resume = m;
+    if (m.t === 'presence') {
+      stages = m.stages;
+      renderLink();
+      if (!ready) {
+        ready = true;
+        if (resume && resume.index < N) { index = resume.index; revealed = resume.revealed; black = resume.black; off = !!resume.off; bgmPaused = !!resume.bgmPaused; t0 = Date.now(); render(); }
+      }
+      send();
+    }
+  });
+  const send = () => ready && link.send({ t: 'state', storyId: id, rev: story.updatedAt, index, revealed, black, bgmPaused, master, off, fxSound });
+
+  function renderLink() {
+    const el = $('.link', root);
+    el.textContent = stages ? `● 방송 소스 연결됨${stages > 1 ? ' ×' + stages : ''}` : '○ 방송 소스 없음';
+    el.classList.toggle('ok', stages > 0);
+  }
+  function renderBgm() {
+    const m = media.get(effectiveBgm(story, index)?.id);
+    $('.bgmnow', root).innerHTML = m
+      ? `<button class="btn ghost" data-act="bgm">${bgmPaused ? '▶' : '❚❚'}</button><span class="nm">♪ ${esc(m.name)}</span>${bgmPaused ? '<span class="dim">멈춤</span>' : ''}`
+      : '<span class="dim">♪ 배경음 없음</span>';
+  }
+  function render() {
+    const sc = story.scenes[index];
+    now.show(index, { instant: true, revealed });
+    now.blackout(black);
+    now.power(!off, { instant: true });
+    $('.tvlabel', root).textContent = off ? '📺 화면 켜기' : '📺 화면 끄기';
+    $('[data-act=tv]', root).classList.toggle('on', off);
+    $('.pv-next', root).style.visibility = index + 1 < N ? '' : 'hidden';
+    if (index + 1 < N) nxt.show(index + 1, { instant: true, revealed: true });
+    $('.nextcap', root).textContent = index + 1 < N ? story.scenes[index + 1].caption || '' : '마지막 장면입니다';
+    ol.querySelectorAll('li').forEach((li, i) => li.classList.toggle('on', i === index));
+    keepVisible(ol.children[index]);
+    pos.innerHTML = `<b>${index + 1}</b> / ${N}${off ? '<em>끝 — 방송 화면에서 사라짐 · ‘이전’이나 ‘화면 켜기’로 복귀</em>' : sc.veil && !revealed ? '<em>가려짐 — 한 번 더 누르면 공개</em>' : index === N - 1 ? '<em>마지막 — 한 번 더 누르면 마무리 연출과 함께 끝</em>' : ''}`;
+    // 문단마다 띄워서 읽기 쉽게, ★로 시작하는 지시문은 색을 달리한다
+    const nid = story.scenes[index].id;
+    notes.innerHTML = sc.notes?.trim()
+      ? sc.notes.split('\n').filter((l) => l.trim()).map((l) => `<p class="${/^\(/.test(l.trim()) ? 'cue' : ''}">${esc(l)}</p>`).join('')
+      : '<span class="dim">진행 메모 없음</span>';
+    if (notes.dataset.sid !== nid) { notes.scrollTop = 0; notes.dataset.sid = nid; }
+    $('[data-act=black]', root).classList.toggle('on', black);
+    renderBgm();
+  }
+
+  function go(i, { reveal = false, first = false } = {}) {
+    i = Math.max(0, Math.min(N - 1, i));
+    if (!first && i !== index) t0 ??= Date.now();
+    index = i;
+    off = false;
+    revealed = reveal || !story.scenes[i].veil;
+    render();
+    send();
+  }
+  function next() {
+    if (off) return;
+    if (story.scenes[index].veil && !revealed) { revealed = true; t0 ??= Date.now(); render(); return send(); }
+    if (index < N - 1) go(index + 1);
+    else toggleTv();
+  }
+  function prev() {
+    if (off) return toggleTv();
+    if (index > 0) go(index - 1, { reveal: true });
+  }
+  function toggleTv() { off = !off; render(); send(); }
+  function fire(name) { link.send({ t: 'fx', name }); now.fx(name, { sound: false }); }
+  function toggleBlack() { black = !black; render(); send(); }
+  function toggleBgm() { bgmPaused = !bgmPaused; renderBgm(); send(); }
+
+  root.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-act],[data-sfx],[data-fx],li[data-i],.clock');
+    if (!t) return;
+    if (t.dataset.fx) { t.blur(); return fire(t.dataset.fx); }
+    if (t.dataset.sfx) return link.send({ t: 'sfx', storyId: id, id: t.dataset.sfx });
+    if (t.dataset.i) return go(+t.dataset.i);
+    if (t.classList.contains('clock')) { t0 = Date.now(); return; }
+    t.blur?.();
+    ({ next, prev, black: toggleBlack, bgm: toggleBgm, source: sourceHelp, keys: editKeys, tv: toggleTv }[t.dataset.act])?.();
+  });
+  const editKeys = () => openKeySettings('present').then(() => paintHints(root, 'present'));
+  const sfxPad = (i) => audios[i] && link.send({ t: 'sfx', storyId: id, id: audios[i].id });
+  const setMaster = (v) => {
+    master = Math.max(0, Math.min(1, Math.round(v * 100) / 100));
+    $('.master', root).value = master;
+    localStorage.setItem('bbangtto.master', master);
+    clearTimeout(mt);
+    mt = setTimeout(send, 60);
+  };
+  let mt;
+  $('.master', root).addEventListener('input', (e) => setMaster(+e.target.value));
+  $('.master', root).addEventListener('change', (e) => e.target.blur());
+  $('.fxsound', root).addEventListener('change', (e) => { fxSound = e.target.checked; localStorage.setItem('bbangtto.fxSound', fxSound ? '1' : '0'); e.target.blur(); send(); });
+
+  const handlers = {
+    next, prev, first: () => go(0), last: () => go(N - 1), black: toggleBlack, bgm: toggleBgm,
+    volUp: () => setMaster(master + 0.05), volDown: () => setMaster(master - 0.05),
+    clock: () => { t0 = Date.now(); }, source: sourceHelp, keys: editKeys, back: () => { location.hash = '#/edit/' + id; },
+  };
+  handlers.tv = toggleTv;
+  for (const [k] of EFFECTS) handlers['fx_' + k] = () => fire(k);
+  for (let i = 0; i < 9; i++) handlers['pad' + (i + 1)] = () => sfxPad(i);
+  const unbind = bindKeys('present', handlers);
+  paintHints(root, 'present');
+  const tick = setInterval(() => { $('.clock', root).textContent = fmtClock(t0 ? (Date.now() - t0) / 1000 : 0); }, 500);
+
+  renderLink();
+  go(0, { first: true });
+  return async () => {
+    clearInterval(tick);
+    unbind();
+    await link.send({ t: 'state', idle: true });
+    link.close();
+    now.destroy(); nxt.destroy();
+  };
+}
