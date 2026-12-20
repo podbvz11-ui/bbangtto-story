@@ -144,6 +144,7 @@ export async function mountStageView(root) {
     } else stage.reveal(m.revealed);
     stage.blackout(m.black);
     stage.power(!m.off, { instant: first });
+    stage.hold(!!m.vpause);
     last = m;
     // TV가 꺼지면 배경음도 함께 잦아든다
     audio.set(effectiveBgm(stage.story, m.index), { master: m.master ?? 0.8, paused: !!m.bgmPaused || !!m.off }).catch(blocked);
@@ -152,6 +153,7 @@ export async function mountStageView(root) {
   const link = connect('stage', (m) => {
     if (m.t === 'state') chain = chain.then(() => apply(m)).catch(console.error);
     if (m.t === 'fx' && !host.hidden) stage?.fx(m.name);
+    if (m.t === 'vseek' && !host.hidden) stage?.seek(m.how, m.sec);
     if (m.t === 'sfx' && media?.storyId === m.storyId && media.get(m.id)) audio.sfx(media.url(m.id)).catch(blocked);
   });
 
@@ -169,9 +171,14 @@ export async function mountStageView(root) {
   }
   checkVersion();
   const verT = setInterval(checkVersion, 15000);
+  // 영상 장면이면 재생 위치를 진행 화면에 알려 준다
+  const vT = setInterval(() => {
+    const info = !host.hidden && last && stage?.mediaInfo();
+    if (info) link.send({ t: 'vstat', index: last.index, ...info });
+  }, 1000);
 
   return () => {
-    clearInterval(verT);
+    clearInterval(verT); clearInterval(vT);
     document.documentElement.classList.remove('is-stage');
     link.close();
     audio.stop();

@@ -14,7 +14,7 @@ export async function mountPresent(root, id) {
   setCustomThemes(await db.listThemes());
   document.title = `${story.title} — 진행 · 빵또스토리`;
   const N = story.scenes.length;
-  let index = 0, revealed = false, black = false, bgmPaused = false, off = false;
+  let index = 0, revealed = false, black = false, bgmPaused = false, off = false, vpause = false, vstat = null;
   let fxSound = localStorage.getItem('bbangtto.fxSound') !== '0';
   let master = +(localStorage.getItem('bbangtto.master') ?? 0.8);
   let t0 = null, stages = 0;
@@ -33,6 +33,15 @@ export async function mountPresent(root, id) {
     <aside class="plist"><ol></ol></aside>
     <main class="pmain">
       <div class="now"><div class="tag">지금 방송에 나가는 화면</div><div class="pv pv-now"></div></div>
+      <div class="vctl" hidden>
+        <span class="tag">영상</span>
+        <button class="btn sm" data-act="vstart" title="처음부터"><span data-key="vstart"></span>⏮ 처음</button>
+        <button class="btn sm" data-act="vback"><span data-key="vback"></span>↺ 10초</button>
+        <button class="btn primary vplay" data-act="vplay"><span data-key="vplay"></span><b>❚❚ 일시정지</b></button>
+        <button class="btn sm" data-act="vfwd"><span data-key="vfwd"></span>10초 ↻</button>
+        <span class="vtime dim"></span>
+        <div class="vbar"><i></i></div>
+      </div>
       <div class="ctl">
         <button class="btn big" data-act="prev">◀ 이전 <span data-key="prev"></span></button>
         <div class="pos"></div>
@@ -117,17 +126,19 @@ export async function mountPresent(root, id) {
   let ready = false, resume = null;
   const link = connect('console', (m) => {
     if (m.t === 'state' && !ready && !m.idle && m.storyId === id) resume = m;
+    if (m.t === 'vstat') { if (m.index === index) { vstat = m; renderVideo(); } return; }
     if (m.t === 'presence') {
       stages = m.stages;
       renderLink();
+      renderVideo();
       if (!ready) {
         ready = true;
-        if (resume && resume.index < N) { index = resume.index; revealed = resume.revealed; black = resume.black; off = !!resume.off; bgmPaused = !!resume.bgmPaused; t0 = Date.now(); render(); }
+        if (resume && resume.index < N) { index = resume.index; revealed = resume.revealed; black = resume.black; off = !!resume.off; bgmPaused = !!resume.bgmPaused; vpause = !!resume.vpause; t0 = Date.now(); render(); }
       }
       send();
     }
   });
-  const send = () => ready && link.send({ t: 'state', storyId: id, rev: story.updatedAt, index, revealed, black, bgmPaused, master, off, fxSound });
+  const send = () => ready && link.send({ t: 'state', storyId: id, rev: story.updatedAt, index, revealed, black, bgmPaused, master, off, fxSound, vpause });
 
   function renderLink() {
     const el = $('.link', root);
@@ -140,6 +151,38 @@ export async function mountPresent(root, id) {
       ? `<button class="btn ghost" data-act="bgm">${bgmPaused ? '▶' : '❚❚'}</button><span class="nm">♪ ${esc(m.name)}</span>${bgmPaused ? '<span class="dim">멈춤</span>' : ''}`
       : '<span class="dim">♪ 배경음 없음</span>';
   }
+  // 영상 장면: 재생·일시정지·처음부터·앞뒤로 (방송 소스가 알려 주는 재생 위치를 함께 보여 준다)
+  const isVideo = (sc) => !!sceneLink(sc) || (sc.media || []).some((mid) => media.get(mid)?.kind === 'video');
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function renderVideo() {
+    const box = $('.vctl', root), sc = story.scenes[index];
+    box.hidden = !isVideo(sc);
+    if (box.hidden) return;
+    const page = sceneLink(sc)?.kind === 'page';
+    const st = vstat && vstat.index === index ? vstat : null;
+    const ended = st?.ended && !vpause;
+    $('.vplay b', root).textContent = vpause || ended ? (ended ? '▶ 다시 재생' : '▶ 재생') : '❚❚ 일시정지';
+    $('.vplay', root).classList.toggle('on', vpause);
+    box.querySelectorAll('[data-act=vback],[data-act=vfwd]').forEach((b) => { b.disabled = page; });
+    const known = st && st.dur > 0;
+    $('.vtime', root).textContent = page ? '일반 페이지 링크 — 멈추면 다음 재생 때 처음부터 다시 열립니다'
+      : !stages ? '방송 소스가 연결되면 재생 위치가 보입니다'
+      : known ? `${mmss(st.at)} / ${mmss(st.dur)}${vpause ? ' · 멈춤' : ended ? ' · 끝' : ''}` : vpause ? '멈춤' : '재생 중';
+    $('.vbar', root).style.visibility = known ? '' : 'hidden';
+    if (known) $('.vbar i', root).style.width = Math.min(100, (st.at / st.dur) * 100).toFixed(1) + '%';
+  }
+  function toggleVideo() {
+    if (!isVideo(story.scenes[index])) return;
+    if (vstat?.index === index && vstat.ended && !vpause) { vseek('start'); return; }
+    vpause = !vpause;
+    renderVideo(); send();
+  }
+  function vseek(how, sec = 0) {
+    if (!isVideo(story.scenes[index])) return;
+    link.send({ t: 'vseek', how, sec });
+    if (how === 'start' && vstat) { vstat = { ...vstat, at: 0, ended: false }; renderVideo(); }
+  }
+
   function render() {
     const sc = story.scenes[index];
     now.show(index, { instant: true, revealed });
@@ -161,11 +204,13 @@ export async function mountPresent(root, id) {
     if (notes.dataset.sid !== nid) { notes.scrollTop = 0; notes.dataset.sid = nid; }
     $('[data-act=black]', root).classList.toggle('on', black);
     renderBgm();
+    renderVideo();
   }
 
   function go(i, { reveal = false, first = false } = {}) {
     i = Math.max(0, Math.min(N - 1, i));
     if (!first && i !== index) t0 ??= Date.now();
+    if (i !== index) { vpause = false; vstat = null; }
     index = i;
     off = false;
     revealed = reveal || !story.scenes[i].veil;
@@ -195,8 +240,9 @@ export async function mountPresent(root, id) {
     if (t.dataset.i) return go(+t.dataset.i);
     if (t.classList.contains('clock')) { t0 = Date.now(); return; }
     t.blur?.();
-    ({ next, prev, black: toggleBlack, bgm: toggleBgm, source: sourceHelp, keys: editKeys, tv: toggleTv }[t.dataset.act])?.();
+    ({ next, prev, black: toggleBlack, bgm: toggleBgm, source: sourceHelp, keys: editKeys, tv: toggleTv, ...vacts }[t.dataset.act])?.();
   });
+  const vacts = { vplay: toggleVideo, vstart: () => vseek('start'), vback: () => vseek('rel', -10), vfwd: () => vseek('rel', 10) };
   const editKeys = () => openKeySettings('present').then(() => paintHints(root, 'present'));
   const sfxPad = (i) => audios[i] && link.send({ t: 'sfx', storyId: id, id: audios[i].id });
   const setMaster = (v) => {
@@ -217,6 +263,7 @@ export async function mountPresent(root, id) {
     clock: () => { t0 = Date.now(); }, source: sourceHelp, keys: editKeys, back: () => { location.hash = '#/edit/' + id; },
   };
   handlers.tv = toggleTv;
+  Object.assign(handlers, vacts);
   for (const [k] of EFFECTS) handlers['fx_' + k] = () => fire(k);
   for (let i = 0; i < 9; i++) handlers['pad' + (i + 1)] = () => sfxPad(i);
   const unbind = bindKeys('present', handlers);

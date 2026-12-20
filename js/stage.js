@@ -177,6 +177,8 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
 
   let story = null, cur = null, black = false, off = false;
   let pending = null, tvT = null;
+  let held = false; // 스트리머가 영상을 직접 멈춰 둔 상태
+  const vinfo = { t: 0, dur: 0, playing: false }; // 링크 영상(유튜브·비메오)이 알려 오는 재생 위치
   const fxT = {};
 
   // draft: 테마 만들기 창에서 저장 전 미리보기용 테마 정의
@@ -210,22 +212,59 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
       // 위아래를 넉넉히 키워서 잘라 낸다: 유튜브가 띄우는 제목 줄과 로고가 화면 밖으로 밀려난다
       return `<div class="ytwrap"><iframe data-yt="1" src="https://www.youtube.com/embed/${lk.id}?${q}" ${al}></iframe></div>`;
     }
-    if (lk.kind === 'vimeo') return `<iframe src="https://player.vimeo.com/video/${lk.id}?autoplay=1&controls=0&title=0&byline=0&portrait=0${scene.loop ? '&loop=1' : ''}${at ? '#t=' + at + 's' : ''}" ${al}></iframe>`;
+    if (lk.kind === 'vimeo') return `<iframe data-vm="1" src="https://player.vimeo.com/video/${lk.id}?autoplay=1&controls=0&title=0&byline=0&portrait=0${scene.loop ? '&loop=1' : ''}${at ? '#t=' + at + 's' : ''}" ${al}></iframe>`;
     return `<iframe src="${esc(lk.url)}" ${al}></iframe>`;
   }
-  const ytCmd = (f, func) => { try { f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*'); } catch {} };
+  const ytCmd = (f, func, args = []) => { try { f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {} };
+  const vmCmd = (f, method, value) => { try { f.contentWindow.postMessage(JSON.stringify(value === undefined ? { method } : { method, value }), '*'); } catch {} };
+  // 유튜브·비메오 플레이어에게 재생 위치를 알려 달라고 한다
+  function hookFrame(f) {
+    f.addEventListener('load', () => {
+      if (f.dataset.yt) try { f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'bbt', channel: 'widget' }), '*'); } catch {}
+    });
+  }
+  function onFrameMsg(e) {
+    const f = cur?.querySelector('iframe');
+    if (!f || e.source !== f.contentWindow) return;
+    let d = e.data;
+    try { if (typeof d === 'string') d = JSON.parse(d); } catch { return; }
+    if (!d || typeof d !== 'object') return;
+    if (f.dataset.yt && d.info) {
+      if (typeof d.info.currentTime === 'number') vinfo.t = d.info.currentTime;
+      if (d.info.duration > 0) vinfo.dur = d.info.duration;
+      if (typeof d.info.playerState === 'number') {
+        vinfo.playing = d.info.playerState === 1 || d.info.playerState === 3;
+        vinfo.ended = d.info.playerState === 0;
+        if (held && vinfo.playing) ytCmd(f, 'pauseVideo'); // 멈춰 둔 채로 다시 열렸는데 자동 재생된 경우
+      }
+    }
+    if (f.dataset.vm) {
+      if (d.event === 'ready') {
+        ['timeupdate', 'play', 'pause', 'ended'].forEach((ev) => vmCmd(f, 'addEventListener', ev));
+        if (held) vmCmd(f, 'pause');
+      }
+      if (d.event === 'timeupdate' && d.data) { vinfo.t = d.data.seconds; vinfo.dur = d.data.duration; vinfo.playing = true; vinfo.ended = false; }
+      if (d.event === 'play') { vinfo.playing = true; vinfo.ended = false; }
+      if (d.event === 'pause') vinfo.playing = false;
+      if (d.event === 'ended') { vinfo.playing = false; vinfo.ended = true; }
+    }
+  }
+  if (!preview) addEventListener('message', onFrameMsg);
   // 장면을 떠나거나 화면을 끌 때 영상을 멈춘다 / 다시 켤 때 이어서 튼다
   function haltMedia(el) {
     el?.querySelectorAll('video').forEach((v) => v.pause());
     el?.querySelectorAll('iframe').forEach((f) => {
       if (f.dataset.yt) ytCmd(f, 'pauseVideo');
+      else if (f.dataset.vm) vmCmd(f, 'pause');
       else if (!f.dataset.src) { f.dataset.src = f.src; f.src = 'about:blank'; }
     });
   }
   function resumeMedia(el) {
+    if (held) return;
     el?.querySelectorAll('video').forEach((v) => v.play().catch(() => {}));
     el?.querySelectorAll('iframe').forEach((f) => {
       if (f.dataset.yt) ytCmd(f, 'playVideo');
+      else if (f.dataset.vm) vmCmd(f, 'play');
       else if (f.dataset.src) { f.src = f.dataset.src; delete f.dataset.src; }
     });
   }
@@ -308,6 +347,7 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     const v = el.querySelector('video');
     if (!v) return;
     if (preview) { v.currentTime = 0.1; return; }
+    if (held || off) return;
     v.play().catch(() => {
       v.muted = true;
       v.play().catch(() => {});
@@ -352,10 +392,12 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     }
   }
 
+  let shownIndex = 0;
   function show(index, { revealed = false, instant = false, play = false } = {}) {
     if (!story) return;
     const scene = story.scenes[index];
     if (!scene) return;
+    shownIndex = index;
     const el = build(scene);
     if (revealed) el.classList.remove('veiled');
     const tr = instant || (preview && !play) || off ? 'cut' : scene.transition || 'fade';
@@ -364,6 +406,9 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     [...layers.children].forEach((c) => { if (c !== cur) c.remove(); });
     const old = cur;
     cur = el;
+    held = false;
+    Object.assign(vinfo, { t: 0, dur: 0, playing: false, ended: false });
+    if (!preview) el.querySelectorAll('iframe').forEach(hookFrame);
     haltMedia(old);
     layers.appendChild(el);
     if (tr in SCREEN_TR && old) {
@@ -416,6 +461,47 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     blackout(on) { black = on; stage.classList.toggle('is-black', on); },
     fit,
     drawCam,
-    destroy() { ro.disconnect(); removeEventListener('resize', fit); host.innerHTML = ''; },
+    destroy() { ro.disconnect(); removeEventListener('resize', fit); removeEventListener('message', onFrameMsg); host.innerHTML = ''; },
+    // 스트리머가 진행 화면에서 영상을 직접 멈추고 튼다
+    hold(on) {
+      if (held === !!on) return;
+      held = !!on;
+      if (off) return;
+      if (held) haltMedia(cur);
+      else {
+        resumeMedia(cur);
+        const v = cur?.querySelector('video');
+        if (v?.ended) { v.currentTime = 0; v.play().catch(() => {}); }
+      }
+    },
+    // 처음부터 / 몇 초 앞뒤로
+    seek(how, sec = 0) {
+      const scene = story?.scenes[shownIndex];
+      const lk = scene && sceneLink(scene);
+      const start = (scene?.linkStart > 0 ? Math.floor(scene.linkStart) : 0) || lk?.start || 0;
+      const v = cur?.querySelector('video');
+      if (v) {
+        const to = how === 'start' ? (lk ? start : 0) : Math.max(0, Math.min((v.duration || 1e9) - 0.2, v.currentTime + sec));
+        v.currentTime = to;
+        if (!held && !off && v.paused) v.play().catch(() => {}); // 끝난 영상도 다시 튼다
+        return;
+      }
+      const f = cur?.querySelector('iframe');
+      if (!f) return;
+      const to = how === 'start' ? start : Math.max(0, vinfo.t + sec);
+      if (f.dataset.yt) { ytCmd(f, 'seekTo', [to, true]); if (!held) ytCmd(f, 'playVideo'); }
+      else if (f.dataset.vm) { vmCmd(f, 'setCurrentTime', to); if (!held) vmCmd(f, 'play'); }
+      else if (how === 'start') { const src = f.dataset.src || f.src; f.src = 'about:blank'; setTimeout(() => { if (held) f.dataset.src = src; else f.src = src; }, 50); }
+      vinfo.t = to;
+    },
+    // 지금 장면 영상의 재생 위치(진행 화면에 보여 줄 것)
+    mediaInfo() {
+      const v = cur?.querySelector('video');
+      if (v) return { kind: 'file', at: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0, playing: !v.paused && !v.ended, ended: v.ended, held };
+      const f = cur?.querySelector('iframe');
+      if (!f) return null;
+      if (f.dataset.yt || f.dataset.vm) return { kind: f.dataset.yt ? 'youtube' : 'vimeo', at: vinfo.t, dur: vinfo.dur, playing: vinfo.playing && !held, ended: !!vinfo.ended, held };
+      return { kind: 'page', held };
+    },
   };
 }
