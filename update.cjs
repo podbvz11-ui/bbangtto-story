@@ -78,10 +78,15 @@ async function syncStories(remote, base, enc) {
     const dir = path.join(DATA, id);
     const have = fs.existsSync(path.join(dir, 'story.json'));
     const was = reg[id];
-    if (was && was.ver === st.ver) continue; // 이미 받은 판 (지웠더라도 다시 넣지 않는다)
+    const locked = !st.edit; // 만든 사람이 편집을 허락하지 않은 이야기는 잠근다
+    if (was && was.ver === st.ver) { // 이미 받은 판 (지웠더라도 다시 넣지 않는다). 잠금 여부만 따라간다.
+      if (was.sha && !!was.locked !== locked) { was.locked = locked; touched = true; }
+      continue;
+    }
     if (!was && have) { reg[id] = { ver: st.ver, sha: null }; touched = true; continue; } // 원래 갖고 있던 이야기
     if (was && !have) { reg[id] = { ver: st.ver, sha: null }; touched = true; continue; } // 받았다가 지운 이야기
-    if (was && have && (!was.sha || (await fileSha(path.join(dir, 'story.json'))) !== was.sha)) {
+    // 편집이 허락된 이야기를 내가 고쳤으면 그대로 둔다. 잠긴 이야기는 고칠 수 없으니 언제나 새 판으로 바꾼다.
+    if (was && have && (!was.sha || (!locked && (await fileSha(path.join(dir, 'story.json'))) !== was.sha))) {
       console.log(`[이야기] "${st.title}" 의 새 판이 있지만, 직접 고친 이야기라서 그대로 둡니다.`);
       reg[id] = { ver: st.ver, sha: null }; touched = true; continue;
     }
@@ -101,7 +106,7 @@ async function syncStories(remote, base, enc) {
         fs.mkdirSync(path.dirname(path.join(dir, r)), { recursive: true });
         fs.copyFileSync(path.join(tmp, r), path.join(dir, r));
       }
-      reg[id] = { ver: st.ver, sha: st.files['story.json'] };
+      reg[id] = { ver: st.ver, sha: st.files['story.json'], locked };
       touched = true;
       saveReg();
       console.log(`[이야기] "${st.title}" ${was ? '을(를) 새 판으로 바꿨습니다.' : '이(가) 목록에 추가됐습니다.'}`);

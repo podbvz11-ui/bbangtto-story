@@ -20,7 +20,7 @@ export async function mountLibrary(root) {
   const grid = root.querySelector('.lib-grid');
 
   // 공유 목록: 깃허브에 올리는 원본 폴더에서만 버튼이 보인다
-  let share = { dev: false, ids: [] };
+  let share = { dev: false, ids: [], edit: [] };
   const loadShare = async () => { try { const r = await fetch('/api/share', { cache: 'no-store' }); if (r.ok) share = await r.json(); } catch {} };
 
   async function render() {
@@ -38,11 +38,14 @@ export async function mountLibrary(root) {
         <div class="meta"><h3>${esc(s.title)}</h3><p>장면 ${s.scenes.length}개 · ${fmtDate(s.updatedAt)}</p></div>
         <div class="row">
           <a class="btn primary" href="#/present/${s.id}">▶ 방송</a>
-          <a class="btn" href="#/edit/${s.id}">편집</a>
+          ${s.locked
+            ? `<a class="btn" href="#/edit/${s.id}" title="공유받은 이야기라 내용은 고칠 수 없습니다. 장면을 둘러보고 캠 위치만 바꿀 수 있습니다.">보기 · 캠 위치</a>`
+            : `<a class="btn" href="#/edit/${s.id}">편집</a>`}
           <span class="grow"></span>
           ${share.dev ? `<button class="btn ghost sharebtn${share.ids.includes(s.id) ? ' on' : ''}" data-act="share" title="켜 두면 '업데이트 올리기'를 할 때 이 이야기가 깃허브에 올라가서, 다른 스트리머의 빵또스토리에 자동으로 추가됩니다.">${share.ids.includes(s.id) ? '공유 중' : '공유'}</button>` : ''}
-          <button class="btn ghost" data-act="dup" title="복제">복제</button>
-          <button class="btn ghost" data-act="export" title="파일로 내보내기">내보내기</button>
+          ${share.dev && share.ids.includes(s.id) ? `<button class="btn ghost editbtn${share.edit.includes(s.id) ? ' on' : ''}" data-act="allowedit" title="받는 사람이 이 이야기를 고칠 수 있게 할지 정합니다. 기본은 잠금입니다.">${share.edit.includes(s.id) ? '편집 허용' : '편집 잠금'}</button>` : ''}
+          ${s.locked ? '<span class="lockmark" title="공유받은 이야기입니다. 만든 사람이 허락하지 않아 내용을 고치거나 복제·내보내기를 할 수 없습니다.">🔒 공유받은 이야기</span>' : `<button class="btn ghost" data-act="dup" title="복제">복제</button>
+          <button class="btn ghost" data-act="export" title="파일로 내보내기">내보내기</button>`}
           <button class="btn ghost danger" data-act="del" title="삭제">삭제</button>
         </div>
       </article>`;
@@ -70,9 +73,16 @@ export async function mountLibrary(root) {
         const on = !share.ids.includes(id);
         if (on && !confirm('이 이야기를 공유 목록에 넣을까요?\n\n"업데이트 올리기"를 하면 이야기의 사진·영상·소리·진행 메모가 깃허브에 올라가 누구나 받을 수 있게 됩니다.\n남의 사진이나 음악이 들어 있다면 공개해도 되는 자료인지 먼저 확인해 주세요.')) return;
         const ids = on ? [...share.ids, id] : share.ids.filter((x) => x !== id);
-        const r = await fetch('/api/share', { method: 'PUT', body: JSON.stringify(ids) });
+        const r = await fetch('/api/share', { method: 'PUT', body: JSON.stringify({ ids, edit: share.edit.filter((x) => ids.includes(x)) }) });
         if (!r.ok) throw new Error('공유 목록을 저장하지 못했습니다. 실행 창을 닫았다가 다시 켜 주세요.');
         toast(on ? '공유 목록에 넣었습니다. "업데이트 올리기"를 하면 다른 스트리머에게 전달됩니다.' : '공유 목록에서 뺐습니다. 이미 받은 사람의 이야기는 지워지지 않습니다.', 4500);
+        render();
+      } else if (act === 'allowedit') {
+        const on = !share.edit.includes(id);
+        const edit = on ? [...share.edit, id] : share.edit.filter((x) => x !== id);
+        const r = await fetch('/api/share', { method: 'PUT', body: JSON.stringify({ ids: share.ids, edit }) });
+        if (!r.ok) throw new Error('공유 설정을 저장하지 못했습니다. 실행 창을 닫았다가 다시 켜 주세요.');
+        toast(on ? '받는 사람이 이 이야기를 고칠 수 있게 했습니다. "업데이트 올리기" 뒤에 반영됩니다.' : '받는 사람은 이 이야기를 고칠 수 없습니다(캠 위치만 가능). "업데이트 올리기" 뒤에 반영됩니다.', 4500);
         render();
       } else if (act === 'import') {
         const [f] = await pickFiles('.zip', false);

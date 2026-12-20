@@ -12,8 +12,10 @@ for (const f of fs.readdirSync(ROOT).sort()) if (/\.(pdf|txt)$/.test(f)) list.pu
 // 공유하기로 한 이야기(shared.json)를 stories/<id>/ 로 복사한다. 여기 들어간 것만 깃허브에 올라간다.
 const ID = /^[a-z0-9]{6,40}$/i;
 const OUT = path.join(ROOT, 'stories');
-let ids = [];
-try { ids = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared.json'), 'utf8')); } catch {}
+let raw = [];
+try { raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared.json'), 'utf8')); } catch {}
+const ids = Array.isArray(raw) ? raw : raw.ids || [];
+const editable = new Set(Array.isArray(raw) ? [] : raw.edit || []); // 편집을 허락한 이야기(나머지는 받는 쪽에서 잠김)
 fs.rmSync(OUT, { recursive: true, force: true });
 const stories = {};
 for (const id of ids) {
@@ -35,8 +37,8 @@ for (const id of ids) {
     size += buf.length;
   }
   const ver = crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16);
-  stories[id] = { title: story.title, ver, size, files };
-  console.log(`공유 이야기: "${story.title}" (${(size / 1e6).toFixed(1)}MB, 파일 ${rel.length}개)`);
+  stories[id] = { title: story.title, ver, size, files, edit: editable.has(id) };
+  console.log(`공유 이야기: "${story.title}" (${(size / 1e6).toFixed(1)}MB, 파일 ${rel.length}개, ${editable.has(id) ? '편집 허용' : '편집 잠금'})`);
 }
 const d = new Date(), z = (n) => String(n).padStart(2, '0');
 const version = `${d.getFullYear()}.${z(d.getMonth() + 1)}.${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`;

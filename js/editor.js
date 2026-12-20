@@ -12,6 +12,9 @@ const typeName = (t) => TYPES.find((x) => x[0] === t)?.[1] || t;
 export async function mountEditor(root, id) {
   const story = await db.getStory(id);
   if (!story) throw new Error('이야기를 찾을 수 없습니다.');
+  // 공유받은 이야기: 만든 사람이 편집을 허락하지 않았으면 둘러보기와 캠 위치 바꾸기만 된다
+  const locked = !!story.locked;
+  delete story.locked;
   const media = await new MediaStore(id).load();
   setCustomThemes(await db.listThemes());
   document.title = `${story.title} — 편집 · 빵또스토리`;
@@ -31,7 +34,7 @@ export async function mountEditor(root, id) {
       <button class="btn sm" data-act="playend" title="마무리 연출 미리보기">▶</button>
       <label class="chk" title="방송 화면에서 캠이 놓이는 자리를 미리보기에 표시합니다. 방송에는 나오지 않습니다."><input type="checkbox" class="cam-in" ${story.cam?.on ? 'checked' : ''}> 캠 위치</label>
       <label class="chk cam-avoid-l" title="자동으로 놓이는 글·이미지·자막을 캠 자리 밖으로 밀어 줍니다."><input type="checkbox" class="cam-avoid" ${story.cam?.avoid !== false ? 'checked' : ''}> 캠 피해서 배치</label>
-      <span class="grow"></span><span class="status dim"></span>
+      <span class="grow"></span>${locked ? '<span class="lockmark" title="만든 사람이 편집을 허락하지 않은 공유 이야기입니다. 장면을 둘러보고, 캠 위치만 내 방송에 맞게 바꿀 수 있습니다.">🔒 공유받은 이야기 · 캠 위치만 바꿀 수 있음</span>' : ''}<span class="status dim"></span>
       <button class="btn ghost" data-act="keys">단축키</button>
       <button class="btn" data-act="srchelp">방송 소스 주소</button>
       <button class="btn" data-act="library">자료함</button>
@@ -53,6 +56,26 @@ export async function mountEditor(root, id) {
     <aside class="insp"></aside>`;
 
   const list = $('.sc-list', root), insp = $('.insp', root), status = $('.status', root);
+  if (locked) {
+    root.classList.add('locked');
+    $('.title-in', root).readOnly = true;
+    // 캠 위치 조작, 장면 둘러보기, 미리보기 재생, 화면 이동만 통과시키고 나머지 조작은 막는다
+    const ALLOW = '.cam-in, .cam-avoid, .sc-list .sc, a[href], [data-act=keys], [data-act=srchelp], [data-act=playend], [data-act=playtr], [data-play], .pv-ov .h-cam';
+    const say = debounce(() => toast('공유받은 이야기는 고칠 수 없습니다. 캠 위치만 바꿀 수 있어요.', 2600), 80);
+    const guard = (e) => {
+      const always = ['drop', 'dragstart', 'dragover', 'paste'].includes(e.type);
+      if (!always && e.target.closest?.(ALLOW)) return;
+      if (['input', 'change'].includes(e.type) && !e.target.closest?.('.insp, .texts, .bar, .scenes')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (['click', 'beforeinput', 'drop', 'paste'].includes(e.type)) say();
+    };
+    // 글 칸은 읽기만 되게: 포커스가 들어오는 순간 읽기 전용으로 만든다
+    root.addEventListener('focusin', (e) => { const f = e.target; if (f.matches?.('input:not([type=checkbox]), textarea')) f.readOnly = true; if (f.matches?.('select')) f.disabled = true; }, true);
+    for (const t of ['pointerdown', 'mousedown', 'click', 'beforeinput', 'input', 'change', 'drop', 'dragstart', 'dragover', 'paste', 'keydown']) {
+      root.addEventListener(t, t === 'keydown' ? (e) => { if (e.target.closest?.('input:not([type=checkbox]), textarea, select')) guard(e); } : guard, true);
+    }
+  }
   const stage = createStage($('.pv', root), { media, preview: true });
   stage.setStory(story);
 
@@ -424,6 +447,7 @@ export async function mountEditor(root, id) {
   root.addEventListener('drop', onDrop);
 
   const onPaste = (e) => {
+    if (locked) return;
     if (document.querySelector('.modal')) return;
     const files = [...(e.clipboardData?.files || [])].filter((f) => kindOf(f));
     if (!files.length) return;
@@ -442,11 +466,13 @@ export async function mountEditor(root, id) {
   const dupScene = () => addScenes([{ ...JSON.parse(JSON.stringify(scene())), id: newScene().id }]);
   const openLibrary = async () => { await openPicker(media, null, { isUsed, onDelete: dropRefs }); all(); };
   const editKeys = () => openKeySettings('edit').then(() => paintHints(root, 'edit'));
+  const no = () => toast('공유받은 이야기는 고칠 수 없습니다. 캠 위치만 바꿀 수 있어요.', 2600);
+  const may = (fn) => (locked ? no : fn);
   const unbind = bindKeys('edit', {
     up: () => select(sel - 1), down: () => select(sel + 1),
-    addImage: () => addScenes([newScene('image')]), addSplit: () => addScenes([newScene('split')]), addVideo: () => addScenes([newScene('video')]),
-    addTitle: () => addScenes([newScene('title')]), addText: () => addScenes([newScene('text')]),
-    dup: dupScene, del: removeScene, undo: undoLast, mytheme: editTheme, library: openLibrary, source: sourceHelp, keys: editKeys,
+    addImage: may(() => addScenes([newScene('image')])), addSplit: may(() => addScenes([newScene('split')])), addVideo: may(() => addScenes([newScene('video')])),
+    addTitle: may(() => addScenes([newScene('title')])), addText: may(() => addScenes([newScene('text')])),
+    dup: may(dupScene), del: may(removeScene), undo: may(undoLast), mytheme: may(editTheme), library: may(openLibrary), source: sourceHelp, keys: editKeys,
     present: () => { location.hash = '#/present/' + id; }, back: () => { location.hash = '#/'; },
   });
   paintHints(root, 'edit');

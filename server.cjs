@@ -32,6 +32,22 @@ const readJson = async (file) => JSON.parse(await fsp.readFile(file, 'utf8'));
 const storyDir = (id) => path.join(DATA, id);
 const mediaDir = (id) => path.join(DATA, id, 'media');
 
+// 공유 목록 형식 맞추기: 예전 형식(배열) → { ids, edit }
+const normShare = (raw) => {
+  const ids = Array.isArray(raw) ? raw : Array.isArray(raw?.ids) ? raw.ids : [];
+  const edit = Array.isArray(raw?.edit) ? raw.edit.filter((x) => ids.includes(x)) : [];
+  return { ids: ids.filter((x) => typeof x === 'string'), edit };
+};
+// 공유받은 이야기 잠금: 자동 업데이트가 data/_shared.json 에 적어 둔 locked 표시를 따른다.
+// 잠긴 이야기는 내용을 고칠 수 없고, 캠 위치만 data/_cam.json 에 따로 저장된다(새 판이 와도 유지).
+async function lockedIds() {
+  try { const r = await readJson(path.join(DATA, '_shared.json')); return new Set(Object.keys(r).filter((k) => r[k]?.locked)); } catch { return new Set(); }
+}
+const camFile = () => path.join(DATA, '_cam.json');
+async function camMap() { try { return await readJson(camFile()); } catch { return {}; } }
+const dress = (s, locked, cams) => (locked.has(s.id) ? { ...s, cam: cams[s.id] || s.cam, locked: true } : s);
+const LOCK_MSG = '공유받은 이야기는 고칠 수 없습니다.';
+
 function push(msg, exceptCid) {
   const line = `data: ${JSON.stringify(msg)}\n\n`;
   for (const c of clients) if (c.cid !== exceptCid) c.res.write(line);
@@ -78,11 +94,11 @@ async function api(req, res, parts, url) {
   if (parts[1] === 'share') {
     const dev = fs.existsSync(path.join(ROOT, '.git'));
     const file = path.join(ROOT, 'shared.json');
-    if (m === 'GET') { let ids = []; try { ids = await readJson(file); } catch {} return json(res, 200, { dev, ids: Array.isArray(ids) ? ids : [] }); }
+    if (m === 'GET') { let raw = []; try { raw = await readJson(file); } catch {} return json(res, 200, { dev, ...normShare(raw) }); }
     if (m === 'PUT' && dev) {
-      const ids = JSON.parse(await readBody(req, 1e5));
-      if (!Array.isArray(ids) || !ids.every((x) => ID.test(x))) return fail(res, 400, 'bad ids');
-      await fsp.writeFile(file, JSON.stringify(ids, null, 1));
+      const v = normShare(JSON.parse(await readBody(req, 1e5)));
+      if (![...v.ids, ...v.edit].every((x) => ID.test(x))) return fail(res, 400, 'bad ids');
+      await fsp.writeFile(file, JSON.stringify(v, null, 1));
       return json(res, 200, { ok: true });
     }
   }
@@ -105,8 +121,9 @@ async function api(req, res, parts, url) {
     if (!id && m === 'GET') {
       await fsp.mkdir(DATA, { recursive: true });
       const out = [];
+      const locked = await lockedIds(), cams = await camMap();
       for (const d of await fsp.readdir(DATA)) {
-        try { out.push(await readJson(path.join(DATA, d, 'story.json'))); } catch {}
+        try { out.push(dress(await readJson(path.join(DATA, d, 'story.json')), locked, cams)); } catch {}
       }
       return json(res, 200, out);
     }
@@ -119,11 +136,20 @@ async function api(req, res, parts, url) {
       return json(res, 200, out);
     }
     if (m === 'GET') {
-      try { return json(res, 200, await readJson(path.join(storyDir(id), 'story.json'))); } catch { return fail(res, 404, 'not found'); }
+      let s;
+      try { s = await readJson(path.join(storyDir(id), 'story.json')); } catch { return fail(res, 404, 'not found'); }
+      return json(res, 200, dress(s, await lockedIds(), await camMap()));
     }
     if (m === 'PUT') {
-      const body = await readBody(req);
-      JSON.parse(body);
+      const obj = JSON.parse(await readBody(req));
+      if ((await lockedIds()).has(id)) { // 잠긴 이야기: 캠 위치만 따로 저장하고 내용은 그대로 둔다
+        const cams = await camMap();
+        if (obj.cam && typeof obj.cam === 'object') cams[id] = obj.cam;
+        await fsp.writeFile(camFile(), JSON.stringify(cams, null, 1));
+        return json(res, 200, { ok: true, locked: true });
+      }
+      delete obj.locked;
+      const body = JSON.stringify(obj);
       await fsp.mkdir(storyDir(id), { recursive: true });
       const tmp = path.join(storyDir(id), 'story.json.tmp');
       await fsp.writeFile(tmp, body);
@@ -139,6 +165,7 @@ async function api(req, res, parts, url) {
   if (parts[1] === 'media') {
     const [sid, mid, sub] = [parts[2], parts[3], parts[4]];
     if (!ID.test(sid || '') || !ID.test(mid || '')) return fail(res, 400, 'bad id');
+    if ((m === 'PUT' || m === 'DELETE') && (await lockedIds()).has(sid)) return fail(res, 403, LOCK_MSG);
     const base = path.join(mediaDir(sid), mid);
     if (m === 'PUT') {
       await fsp.mkdir(mediaDir(sid), { recursive: true });

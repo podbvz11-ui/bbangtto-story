@@ -101,6 +101,11 @@ input[type=checkbox] { accent-color: var(--acc); width: 16px; height: 16px; marg
 .seg button { flex: 1; height: 28px; border: 0; background: transparent; color: var(--dim); border-radius: 6px; font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; padding: 0 4px; }
 .seg button.on { background: var(--acc); color: var(--acc-ink); }
 .frow { display: flex; align-items: center; gap: 10px; } .frow > span { width: 58px; color: var(--dim); flex: none; } .frow > select, .frow > .seg { flex: 1; }
+.editbtn.on { color: #f0c36a; border-color: #6b5a3f; }
+.lockmark { color: #c9b48a; font-size: 12.5px; white-space: nowrap; align-self: center; padding: 0 6px; }
+.locked .insp, .locked .texts, .locked .add-row, .locked .bar select, .locked .bar .title-in, .locked [data-act=mytheme], .locked [data-act=library] { opacity: .5; }
+.locked .pv-ov .h:not(.h-cam) { display: none; }
+.locked .tip { visibility: hidden; }
 .sharebtn.on { color: #8fd18f; border-color: #3f6b3f; }
 .linkhead { margin: 10px 0 4px; } .linkhead span { opacity: .7; }
 .linkstate { margin: 5px 0 8px; color: var(--dim); line-height: 1.5; } .linkstate.ok { color: #8fd18f; } .linkstate.bad { color: #f0a868; }
