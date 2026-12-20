@@ -101,6 +101,7 @@ input[type=checkbox] { accent-color: var(--acc); width: 16px; height: 16px; marg
 .seg button { flex: 1; height: 28px; border: 0; background: transparent; color: var(--dim); border-radius: 6px; font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; padding: 0 4px; }
 .seg button.on { background: var(--acc); color: var(--acc-ink); }
 .frow { display: flex; align-items: center; gap: 10px; } .frow > span { width: 58px; color: var(--dim); flex: none; } .frow > select, .frow > .seg { flex: 1; }
+.sharebtn.on { color: #8fd18f; border-color: #3f6b3f; }
 .linkhead { margin: 10px 0 4px; } .linkhead span { opacity: .7; }
 .linkstate { margin: 5px 0 8px; color: var(--dim); line-height: 1.5; } .linkstate.ok { color: #8fd18f; } .linkstate.bad { color: #f0a868; }
 .insp input[type=number] { flex: 1; min-width: 0; background: #110e0b; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; padding: 8px 10px; outline: none; }
@@ -205,3 +206,4 @@ html.is-stage .stage-host { background: transparent; }
 input[type=color] { width: 54px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: #110e0b; cursor: pointer; }
 
 .bar .chk, .bar .fld { flex-wrap: nowrap; white-space: nowrap; }
+.card .row { flex-wrap: wrap; row-gap: 6px; } .card .row .btn.ghost { padding-left: 9px; padding-right: 9px; }

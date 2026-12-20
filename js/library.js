@@ -19,7 +19,12 @@ export async function mountLibrary(root) {
   fetch('/manifest.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((m) => { const v = root.querySelector('.ver'); if (m?.version && v) v.textContent = '· 버전 ' + m.version; }).catch(() => {});
   const grid = root.querySelector('.lib-grid');
 
+  // 공유 목록: 깃허브에 올리는 원본 폴더에서만 버튼이 보인다
+  let share = { dev: false, ids: [] };
+  const loadShare = async () => { try { const r = await fetch('/api/share', { cache: 'no-store' }); if (r.ok) share = await r.json(); } catch {} };
+
   async function render() {
+    await loadShare();
     const stories = await db.listStories();
     if (!stories.length) {
       grid.innerHTML = `<div class="lib-empty"><h2>아직 이야기가 없어요</h2><p>‘새 이야기’를 눌러 첫 번째 미스테리를 엮어 보세요.<br>이미지 여러 장을 한꺼번에 끌어다 놓으면 장면이 자동으로 만들어집니다.</p></div>`;
@@ -35,6 +40,7 @@ export async function mountLibrary(root) {
           <a class="btn primary" href="#/present/${s.id}">▶ 방송</a>
           <a class="btn" href="#/edit/${s.id}">편집</a>
           <span class="grow"></span>
+          ${share.dev ? `<button class="btn ghost sharebtn${share.ids.includes(s.id) ? ' on' : ''}" data-act="share" title="켜 두면 '업데이트 올리기'를 할 때 이 이야기가 깃허브에 올라가서, 다른 스트리머의 빵또스토리에 자동으로 추가됩니다.">${share.ids.includes(s.id) ? '공유 중' : '공유'}</button>` : ''}
           <button class="btn ghost" data-act="dup" title="복제">복제</button>
           <button class="btn ghost" data-act="export" title="파일로 내보내기">내보내기</button>
           <button class="btn ghost danger" data-act="del" title="삭제">삭제</button>
@@ -60,6 +66,14 @@ export async function mountLibrary(root) {
       if (act === 'new') {
         const s = await db.putStory(newStory());
         location.hash = '#/edit/' + s.id;
+      } else if (act === 'share') {
+        const on = !share.ids.includes(id);
+        if (on && !confirm('이 이야기를 공유 목록에 넣을까요?\n\n"업데이트 올리기"를 하면 이야기의 사진·영상·소리·진행 메모가 깃허브에 올라가 누구나 받을 수 있게 됩니다.\n남의 사진이나 음악이 들어 있다면 공개해도 되는 자료인지 먼저 확인해 주세요.')) return;
+        const ids = on ? [...share.ids, id] : share.ids.filter((x) => x !== id);
+        const r = await fetch('/api/share', { method: 'PUT', body: JSON.stringify(ids) });
+        if (!r.ok) throw new Error('공유 목록을 저장하지 못했습니다. 실행 창을 닫았다가 다시 켜 주세요.');
+        toast(on ? '공유 목록에 넣었습니다. "업데이트 올리기"를 하면 다른 스트리머에게 전달됩니다.' : '공유 목록에서 뺐습니다. 이미 받은 사람의 이야기는 지워지지 않습니다.', 4500);
+        render();
       } else if (act === 'import') {
         const [f] = await pickFiles('.zip', false);
         if (!f) return;

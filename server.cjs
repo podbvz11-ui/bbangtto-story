@@ -74,6 +74,18 @@ async function api(req, res, parts, url) {
     push(msg, from);
     return json(res, 200, { ok: true });
   }
+  // 다른 스트리머에게 자동으로 나눠 줄 이야기 목록. 깃허브에 올리는 원본 폴더(.git 있음)에서만 켜진다.
+  if (parts[1] === 'share') {
+    const dev = fs.existsSync(path.join(ROOT, '.git'));
+    const file = path.join(ROOT, 'shared.json');
+    if (m === 'GET') { let ids = []; try { ids = await readJson(file); } catch {} return json(res, 200, { dev, ids: Array.isArray(ids) ? ids : [] }); }
+    if (m === 'PUT' && dev) {
+      const ids = JSON.parse(await readBody(req, 1e5));
+      if (!Array.isArray(ids) || !ids.every((x) => ID.test(x))) return fail(res, 400, 'bad ids');
+      await fsp.writeFile(file, JSON.stringify(ids, null, 1));
+      return json(res, 200, { ok: true });
+    }
+  }
   // 내가 만든 테마 (전체 목록을 한 파일로)
   if (parts[1] === 'themes') {
     const file = path.join(DATA, '_themes.json');

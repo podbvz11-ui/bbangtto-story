@@ -1,17 +1,17 @@
 {
- "version": "2026.12.20-1838",
- "notes": "영상 링크(유튜브 등) 장면, 자동 업데이트",
+ "version": "2026.12.20-1850",
+ "notes": "공유 이야기 자동 추가, 영상 링크",
  "files": {
   "index.html": "c37281dd6a76f17aa1a5344ec5f06effcbc7ec17cb5c83fc1041acfe5a59567a",
-  "server.cjs": "b8f601107e67081133d11665a6fac47a04e33203b587a61d518820d7943ef102",
-  "update.cjs": "58fd64d2d74e8e5d12ce8f171df9ab0a6c67c88a3a9a9cb3f707690ceca489c0",
+  "server.cjs": "1bc7cee41b5602470bc009f5d93b8181b726bfd7cfb0675655d157bfc5ade0c3",
+  "update.cjs": "4fe96bfb4ce1bd06dbafb7bcd28d24e2bdf798dd118d8b5c7877203a4bf9f0bf",
   "update.json": "11c3662a0863c9d411bd448f8deb9e923e3ffdd6bf3dd12d5369dbadb4dd97c9",
-  "css/app.css": "6d13a4f39f8a4e1bc4f1b45b985f555706ffdae267d0786ea572bcfd6417f7ba",
+  "css/app.css": "3060c291f0da0ae41e723cd506cad8863c6e0f396e122bc386a082fa310aacc8",
   "css/stage.css": "515778bf1c83bdcaa3c9bd4211c077b7695b7ebb5cfccbf533bec1c8b1fa30dc",
   "js/db.js": "36ee547d4d8d3caf4b06b6103ed857cc2b16d369f4331875be71ed4ee545c8c4",
   "js/editor.js": "179502fd40bbd96915e403246998994bcbd6686de0d0a53f3928bdb122874557",
   "js/keys.js": "a88e8c5a22ac7ae4e51162f93d471dc43363bccbdb023de72fb54513c3246c5c",
-  "js/library.js": "acd3a40be4616439ff6cc97332457e43a0b6063686707ec5418cb0ef84efe76b",
+  "js/library.js": "72b2d9305efd69a1bb6184efcec9dd303026934c7bc4ebc6423a3f5a3fd6ca7c",
   "js/link.js": "b22f7c89cf15e1ca53fcbd796b063c26e65742d543f6e5fabd55922f4c98d195",
   "js/main.js": "d71e705b17b43d21181864d5a483846b53f5bf5a2dc9f47f7c5b055f0d3e81c0",
   "js/media.js": "5a8a749f6638ef9b43f437323f4ca6e5d8c20b801378dc136cd5bc60e978c6da",
@@ -23,7 +23,8 @@
   "js/themes.js": "f16f219ecab37fdfd2b2fdab31366ab7a70dbe3741522c56337b55c98f2b9fa8",
   "js/util.js": "4d80f6f17b2775faee349794c78fc17bcd5f63619d90043a3917a280f997b528",
   "js/zip.js": "96f72fc1b0e9b0f3bc40da1a9aa85c9677c09e99e1fd8326148777c3209ea082",
-  "빵또스토리 설명서.pdf": "42ce9d2499109a6ca6168821c0d13b079518bd874f18035eaf8dee15bc305e6a",
+  "빵또스토리 설명서.pdf": "957fd99246a566fb306d3f82237717f806fbcec6d70a4f0472d9ac75e6ea7732",
   "사용법.txt": "a22a73f1beb7166d986ed40f62fe946a8aecf6ed40cfc89d448141f50321492c"
- }
+ },
+ "stories": {}
 }
