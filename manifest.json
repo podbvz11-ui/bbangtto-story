@@ -1,6 +1,6 @@
 {
- "version": "2026.12.20-1850",
- "notes": "공유 이야기 자동 추가, 영상 링크",
+ "version": "2026.12.20-1921",
+ "notes": "설명서 보강: 영상 링크, 자동 업데이트, 자동으로 추가되는 이야기",
  "files": {
   "index.html": "c37281dd6a76f17aa1a5344ec5f06effcbc7ec17cb5c83fc1041acfe5a59567a",
   "server.cjs": "1bc7cee41b5602470bc009f5d93b8181b726bfd7cfb0675655d157bfc5ade0c3",
@@ -23,7 +23,7 @@
   "js/themes.js": "f16f219ecab37fdfd2b2fdab31366ab7a70dbe3741522c56337b55c98f2b9fa8",
   "js/util.js": "4d80f6f17b2775faee349794c78fc17bcd5f63619d90043a3917a280f997b528",
   "js/zip.js": "96f72fc1b0e9b0f3bc40da1a9aa85c9677c09e99e1fd8326148777c3209ea082",
-  "빵또스토리 설명서.pdf": "957fd99246a566fb306d3f82237717f806fbcec6d70a4f0472d9ac75e6ea7732",
+  "빵또스토리 설명서.pdf": "8b59ee942bcf4aa39c93fd10c9dbd1e8d5d09ce7e6e5317c8709f266aa310e2b",
   "사용법.txt": "a22a73f1beb7166d986ed40f62fe946a8aecf6ed40cfc89d448141f50321492c"
  },
  "stories": {}
