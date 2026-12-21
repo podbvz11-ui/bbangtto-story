@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { $, esc, debounce, toast, keepVisible } from './util.js';
 import { MediaStore, kindOf } from './media.js';
-import { createStage, newScene, THEMES, TRANSITIONS, MOTIONS, TYPES, sceneLink, setCustomThemes, getCustomThemes, DEFAULT_CAM, ENDINGS } from './stage.js';
+import { createStage, newScene, THEMES, TRANSITIONS, MOTIONS, TYPES, sceneLink, setCustomThemes, getCustomThemes, DEFAULT_CAM, ENDINGS, upgradeVolumes, bgmGain, toGain, loadMasterPos, BGM_POS, VOL_CURVE } from './stage.js';
 import { openThemeEditor } from './themes.js';
 import { openPicker } from './picker.js';
 import { sourceHelp } from './source.js';
@@ -15,6 +15,10 @@ export async function mountEditor(root, id) {
   // 공유받은 이야기: 만든 사람이 편집을 허락하지 않았으면 둘러보기와 캠 위치 바꾸기만 된다
   const locked = !!story.locked;
   delete story.locked;
+  // 예전 방식 음량 값을 귀에 맞춘 슬라이더 위치로 바꿔서 보여 준다(소리 크기는 그대로).
+  // 여기서 바로 저장하지는 않는다: 열어 보기만 했는데 저장되면 공유받은 이야기가 '내가 고친 것'으로 바뀌어 원작자의 새 판을 못 받는다.
+  // 무언가를 고쳐서 저장될 때 함께 저장된다. 저장 전에는 방송에서도 예전 값을 예전 방식으로 읽으므로 크기가 같다.
+  if (!locked) upgradeVolumes(story);
   const media = await new MediaStore(id).load();
   setCustomThemes(await db.listThemes());
   document.title = `${story.title} — 편집 · 빵또스토리`;
@@ -265,7 +269,14 @@ export async function mountEditor(root, id) {
       if (sc.box || sc.capPos) h += `<div class="frow"><span></span>${sc.box ? '<button class="btn sm" data-act="boxauto">이미지 제자리로</button>' : ''}${sc.capPos ? '<button class="btn sm" data-act="capauto">자막 제자리로</button>' : ''}</div>`;
     }
     h += `</section><section><h4>배경음</h4>${seg('bgm.mode', [['keep', '이어가기'], ['play', '바꾸기'], ['stop', '끄기']], sc.bgm.mode)}`;
-    if (sc.bgm.mode === 'play') h += `${aslot('bgm', sc.bgm.id)}<div class="frow"><span>음량</span><input type="range" min="0" max="1" step="0.05" data-f="bgm.volume" value="${sc.bgm.volume ?? 0.6}"></div>`;
+    if (sc.bgm.mode === 'play') h += `${aslot('bgm', sc.bgm.id)}<div class="frow"><span>음량</span><input type="range" min="0" max="1" step="0.01" data-f="bgm.volume" value="${sc.bgm.volume ?? (story.volCurve === VOL_CURVE ? BGM_POS : 0.6)}"></div>`;
+    if (sc.bgm.mode === 'keep') { // 이어가는 배경음의 음량은 그 배경음을 처음 튼 장면에서 바꾼다
+      let from = -1;
+      for (let i = sel - 1; i >= 0; i--) { const b = story.scenes[i].bgm; if (b?.mode === 'stop') break; if (b?.mode === 'play' && b.id) { from = i; break; } }
+      h += from >= 0
+        ? `<p class="dim small">장면 ${from + 1}의 배경음(♪ ${esc(media.get(story.scenes[from].bgm.id)?.name || '')})을 이어서 틉니다. 음량은 <a href="#" data-goto="${from}">장면 ${from + 1}</a>에서 바꿀 수 있어요.</p>`
+        : '<p class="dim small">이어서 틀 배경음이 없습니다. ‘바꾸기’를 눌러 배경음을 골라 주세요.</p>';
+    }
     h += `</section><section><h4>효과음 <span class="dim">장면이 나올 때 한 번</span></h4>${aslot('sfx', sc.sfx)}</section>
       <section class="ops"><button class="btn sm" data-act="dup">장면 복제</button><button class="btn sm danger" data-act="del">장면 삭제</button></section>`;
     insp.innerHTML = h;
@@ -328,7 +339,7 @@ export async function mountEditor(root, id) {
       try { m = await media.add(f); } catch (e) { toast(e.message, 3500); continue; }
       if (m.kind === 'audio') {
         aud++;
-        if (mode === 'scene') { scene().bgm = { mode: 'play', id: m.id, volume: scene().bgm?.volume ?? 0.6 }; toast('이 장면의 배경음으로 지정했습니다'); }
+        if (mode === 'scene') { scene().bgm = { mode: 'play', id: m.id, volume: scene().bgm?.volume ?? BGM_POS }; toast('이 장면의 배경음으로 지정했습니다'); }
         continue;
       }
       if (mode === 'scene') {
@@ -353,10 +364,11 @@ export async function mountEditor(root, id) {
     if (t.dataset.set) { setField(t.dataset.set, t.dataset.v); return all(); }
     if (t.dataset.clear !== undefined) { e.stopPropagation(); scene().media.splice(+t.dataset.clear, 1); dirty(); return all(); }
     if (t.dataset.clearSfx !== undefined) { scene().sfx = null; dirty(); return all(); }
+    if (t.dataset.goto !== undefined) { e.preventDefault(); return select(+t.dataset.goto); }
     if (t.dataset.play) {
       const mid = t.dataset.play;
       if (playing === mid) { audio.pause(); playing = null; }
-      else { audio.src = media.url(mid); audio.volume = 0.7; audio.play(); playing = mid; audio.onended = () => { playing = null; renderInsp(); }; }
+      else { audio.src = media.url(mid); playing = mid; audio.volume = previewVol(); audio.play(); audio.onended = () => { playing = null; renderInsp(); }; }
       return renderInsp();
     }
     if (t.dataset.pickAudio) {
@@ -382,6 +394,13 @@ export async function mountEditor(root, id) {
     if (act === 'dup') dupScene();
     if (act === 'del') removeScene();
   });
+  // 미리듣기 음량 = 방송에서 나갈 음량과 같게: 배경음이면 이 장면의 '음량' × 진행 화면의 '전체 음량'
+  function previewVol() {
+    const master = toGain(loadMasterPos());
+    const b = scene()?.bgm;
+    const v = b?.mode === 'play' && b.id === playing ? bgmGain(story, b.volume) : 1;
+    return Math.max(0, Math.min(1, v * master));
+  }
   function dropRefs(mid) {
     for (const s of story.scenes) {
       s.media = (s.media || []).filter((x) => x !== mid);
@@ -402,6 +421,7 @@ export async function mountEditor(root, id) {
     const f = t.dataset.f;
     if (!f) return;
     setField(f, t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value);
+    if (f === 'bgm.volume' && playing) audio.volume = previewVol(); // 듣는 중에 음량을 움직이면 바로 들리게
     renderCard();
     if (f === 'link') linkState();
     if (f !== 'notes' && f !== 'bgm.volume') renderPreview();

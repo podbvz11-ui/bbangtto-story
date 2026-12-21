@@ -127,18 +127,51 @@ export const sceneLink = (scene) => (scene?.type === 'video' && scene.link ? par
 export const newScene = (type = 'image', o = {}) => ({
   id: uid(), type, media: [], title: '', caption: '', notes: '',
   fit: 'contain', motion: 'none', transition: 'fade', veil: false, loop: false,
-  bgm: { mode: 'keep', id: null, volume: 0.6 }, sfx: null, ...o,
+  bgm: { mode: 'keep', id: null, volume: BGM_POS }, sfx: null, ...o,
 });
 export const newStory = (title = '새 이야기') => ({
-  id: uid(), title, theme: 'projector', showCounter: true, createdAt: Date.now(), updatedAt: Date.now(),
+  id: uid(), title, theme: 'projector', showCounter: true, createdAt: Date.now(), updatedAt: Date.now(), volCurve: VOL_CURVE,
   scenes: [newScene('title', { title, caption: '' })],
 });
 
-// index 장면에서 흘러야 할 BGM (앞 장면의 지시를 이어받는다)
+// ---- 음량: 귀에 맞춘 슬라이더 ----
+// 귀는 소리 크기를 '몇 배'로 느끼므로, 슬라이더 위치를 그대로 쓰면 위쪽 절반은 거의 안 바뀌고 0 근처에서만 확 줄어든다.
+// 그래서 슬라이더 위치(0~1)를 제곱해서 실제 소리 크기로 쓴다: 가운데(0.5)가 대략 '절반 크기'로 들린다.
+// 예전 방식(위치 = 소리 크기)으로 저장된 이야기는 volCurve 표시가 없고, 예전과 똑같은 크기로 낸다.
+export const VOL_CURVE = 2;
+const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(+x) ? +x : 0));
+export const toGain = (pos) => clamp01(pos) ** 2; // 슬라이더 위치 → 소리 크기
+export const toPos = (gain) => Math.round(Math.sqrt(clamp01(gain)) * 100) / 100; // 소리 크기 → 슬라이더 위치
+export const BGM_POS = 0.78; // 새 배경음 기본 위치(예전 기본 0.6과 같은 크기)
+// 장면 배경음 음량 값 → 실제 소리 크기
+export const bgmGain = (story, v) => (story?.volCurve === VOL_CURVE ? toGain(v ?? BGM_POS) : clamp01(v ?? 0.6));
+// 예전 방식 이야기를 새 방식으로 바꾼다(소리 크기는 그대로). 바꿨으면 true.
+export function upgradeVolumes(story) {
+  if (!story || story.volCurve === VOL_CURVE) return false;
+  for (const s of story.scenes || []) if (s.bgm && s.bgm.volume != null) s.bgm.volume = toPos(s.bgm.volume);
+  story.volCurve = VOL_CURVE;
+  return true;
+}
+// 진행 화면의 '전체 음량' 위치. 예전 방식으로 저장된 값은 한 번만 같은 크기의 새 위치로 바꿔 둔다.
+export function loadMasterPos() {
+  let raw = null;
+  try { raw = localStorage.getItem('bbangtto.master'); } catch {}
+  try {
+    if (localStorage.getItem('bbangtto.volCurve') !== String(VOL_CURVE)) {
+      const pos = raw == null ? 0.9 : toPos(+raw);
+      localStorage.setItem('bbangtto.master', pos);
+      localStorage.setItem('bbangtto.volCurve', String(VOL_CURVE));
+      return pos;
+    }
+  } catch {}
+  return raw == null ? 0.9 : clamp01(raw);
+}
+
+// index 장면에서 흘러야 할 BGM (앞 장면의 지시를 이어받는다). volume은 실제 소리 크기.
 export function effectiveBgm(story, index) {
   for (let i = Math.min(index, story.scenes.length - 1); i >= 0; i--) {
     const b = story.scenes[i].bgm;
-    if (b?.mode === 'play' && b.id) return { id: b.id, volume: b.volume ?? 0.6 };
+    if (b?.mode === 'play' && b.id) return { id: b.id, volume: bgmGain(story, b.volume) };
     if (b?.mode === 'stop') return null;
   }
   return null;
@@ -178,6 +211,7 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
   let story = null, cur = null, black = false, off = false;
   let pending = null, tvT = null;
   let held = false; // 스트리머가 영상을 직접 멈춰 둔 상태
+  let vol = 0.8; // 진행 화면의 '전체 음량'. 배경음뿐 아니라 영상 소리에도 똑같이 적용한다
   const vinfo = { t: 0, dur: 0, playing: false }; // 링크 영상(유튜브·비메오)이 알려 오는 재생 위치
   const fxT = {};
 
@@ -208,7 +242,8 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     if (preview) return `<div class="linkcard"${lk.thumb ? ` style="background-image:url(${lk.thumb})"` : ''}><b>▶</b><span>${esc(lk.name)} 영상 링크</span></div>`;
     const al = 'allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" tabindex="-1"';
     if (lk.kind === 'youtube') {
-      const q = `autoplay=1&controls=0&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1${at ? '&start=' + at : ''}${scene.loop ? '&loop=1&playlist=' + lk.id : ''}`;
+      // cc_load_policy=0: 유튜브가 자동으로 띄우는 자막(자동 생성 자막 포함)을 켜지 않는다
+      const q = `autoplay=1&controls=0&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1&cc_load_policy=0${at ? '&start=' + at : ''}${scene.loop ? '&loop=1&playlist=' + lk.id : ''}`;
       // 위아래를 넉넉히 키워서 잘라 낸다: 유튜브가 띄우는 제목 줄과 로고가 화면 밖으로 밀려난다
       return `<div class="ytwrap"><iframe data-yt="1" src="https://www.youtube.com/embed/${lk.id}?${q}" ${al}></iframe></div>`;
     }
@@ -217,6 +252,15 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
   }
   const ytCmd = (f, func, args = []) => { try { f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {} };
   const vmCmd = (f, method, value) => { try { f.contentWindow.postMessage(JSON.stringify(value === undefined ? { method } : { method, value }), '*'); } catch {} };
+  // 지금 장면의 영상(파일·유튜브·비메오)에 전체 음량을 맞춘다
+  function applyVolume(el = cur) {
+    if (preview || !el) return;
+    el.querySelectorAll('video').forEach((v) => { v.volume = vol; });
+    el.querySelectorAll('iframe').forEach((f) => {
+      if (f.dataset.yt) ytCmd(f, 'setVolume', [Math.round(vol * 100)]);
+      else if (f.dataset.vm) vmCmd(f, 'setVolume', vol);
+    });
+  }
   // 유튜브·비메오 플레이어에게 재생 위치를 알려 달라고 한다
   function hookFrame(f) {
     f.addEventListener('load', () => {
@@ -229,6 +273,15 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     let d = e.data;
     try { if (typeof d === 'string') d = JSON.parse(d); } catch { return; }
     if (!d || typeof d !== 'object') return;
+    // 유튜브 자막 끄기: 시청자 설정(항상 자막 표시 등) 때문에 플레이어가 자막을 다시 켜는 일이 있어서,
+    // 준비됐을 때와 재생이 시작될 때마다 자막 모듈을 내린다. 영상 화면 자체에 박힌 자막은 영향 없음.
+    if (f.dataset.yt && (d.event === 'onReady' || (d.event === 'onStateChange' && d.info === 1) || d.info?.playerState === 1)) {
+      const off = () => { ytCmd(f, 'unloadModule', ['captions']); ytCmd(f, 'unloadModule', ['cc']); ytCmd(f, 'setOption', ['captions', 'track', {}]); };
+      off();
+      setTimeout(off, 1500); // 재생 직후 자막을 늦게 띄우는 경우까지 한 번 더
+    }
+    // 유튜브 플레이어가 준비되면(또는 음량이 어긋나 있으면) 전체 음량으로 맞춘다
+    if (f.dataset.yt && (d.event === 'onReady' || (typeof d.info?.volume === 'number' && Math.abs(d.info.volume - vol * 100) > 1))) ytCmd(f, 'setVolume', [Math.round(vol * 100)]);
     if (f.dataset.yt && d.info) {
       if (typeof d.info.currentTime === 'number') vinfo.t = d.info.currentTime;
       if (d.info.duration > 0) vinfo.dur = d.info.duration;
@@ -241,6 +294,8 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     if (f.dataset.vm) {
       if (d.event === 'ready') {
         ['timeupdate', 'play', 'pause', 'ended'].forEach((ev) => vmCmd(f, 'addEventListener', ev));
+        vmCmd(f, 'setVolume', vol);
+        vmCmd(f, 'disableTextTrack'); // 비메오 자막도 끈다
         if (held) vmCmd(f, 'pause');
       }
       if (d.event === 'timeupdate' && d.data) { vinfo.t = d.data.seconds; vinfo.dur = d.data.duration; vinfo.playing = true; vinfo.ended = false; }
@@ -409,6 +464,7 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     held = false;
     Object.assign(vinfo, { t: 0, dur: 0, playing: false, ended: false });
     if (!preview) el.querySelectorAll('iframe').forEach(hookFrame);
+    applyVolume(el);
     haltMedia(old);
     layers.appendChild(el);
     if (tr in SCREEN_TR && old) {
@@ -461,7 +517,21 @@ export function createStage(host, { media, preview = false, onSound = () => {} }
     blackout(on) { black = on; stage.classList.toggle('is-black', on); },
     fit,
     drawCam,
-    destroy() { ro.disconnect(); removeEventListener('resize', fit); removeEventListener('message', onFrameMsg); host.innerHTML = ''; },
+    // 영상 소리 크기(0~1). 진행 화면의 '전체 음량'
+    volume(v) {
+      v = Math.max(0, Math.min(1, +v));
+      if (!Number.isFinite(v) || v === vol) return;
+      vol = v;
+      applyVolume();
+    },
+    // 영상까지 모두 멈추고 화면을 비운다. 그냥 숨기기만 하면 숨은 영상 소리가 계속 난다.
+    destroy() {
+      clearTimeout(pending); clearTimeout(tvT);
+      haltMedia(cur);
+      host.querySelectorAll('video').forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); });
+      ro.disconnect(); removeEventListener('resize', fit); removeEventListener('message', onFrameMsg); host.innerHTML = '';
+      cur = null; // 화면을 클릭해도 지운 영상이 다시 틀어지지 않게
+    },
     // 스트리머가 진행 화면에서 영상을 직접 멈추고 튼다
     hold(on) {
       if (held === !!on) return;

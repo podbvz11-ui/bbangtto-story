@@ -278,6 +278,14 @@ async function api(req, res, parts, url) {
       if (msg?.t === 'vstat' && ![...clients].some((c) => c.role === 'stage')) push(msg, from);
       return json(res, 200, { ok: true });
     }
+    if (msg?.t === 'closing') {
+      // 진행 화면 탭이 닫혔다. 새로고침이면 곧 다시 붙으니 잠깐 기다렸다가, 진행 화면이 하나도 없으면 방송을 끈다.
+      setTimeout(() => {
+        const consoles = [...clients].filter((c) => c.role === 'console' && c.cid !== from);
+        if (!consoles.length && lastState && !lastState.idle) { lastState = { t: 'state', idle: true }; push(lastState); }
+      }, 6000);
+      return json(res, 200, { ok: true });
+    }
     if (msg?.t === 'state') lastState = msg;
     push(msg, from);
     return json(res, 200, { ok: true });

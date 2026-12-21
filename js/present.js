@@ -2,7 +2,7 @@
 import { db } from './db.js';
 import { $, esc, fmtClock, toast, keepVisible } from './util.js';
 import { MediaStore } from './media.js';
-import { createStage, effectiveBgm, TYPES, EFFECTS, sceneLink, setCustomThemes } from './stage.js';
+import { createStage, effectiveBgm, TYPES, EFFECTS, sceneLink, setCustomThemes, toGain, loadMasterPos } from './stage.js';
 import { connect } from './link.js';
 import { sourceHelp } from './source.js';
 import { bindKeys, paintHints, hint, openKeySettings } from './keys.js';
@@ -16,7 +16,7 @@ export async function mountPresent(root, id) {
   const N = story.scenes.length;
   let index = 0, revealed = false, black = false, bgmPaused = false, off = false, vpause = false, vstat = null;
   let fxSound = localStorage.getItem('bbangtto.fxSound') !== '0';
-  let master = +(localStorage.getItem('bbangtto.master') ?? 0.8);
+  let master = loadMasterPos(); // 슬라이더 위치(귀에 맞춘 방식). 실제 소리 크기는 toGain(master)
   let t0 = null, stages = 0, remoteStages = 0;
 
   root.innerHTML = `
@@ -139,7 +139,7 @@ export async function mountPresent(root, id) {
       send();
     }
   });
-  const send = () => ready && link.send({ t: 'state', storyId: id, rev: story.updatedAt, index, revealed, black, bgmPaused, master, off, fxSound, vpause });
+  const send = () => ready && link.send({ t: 'state', storyId: id, rev: story.updatedAt, index, revealed, black, bgmPaused, master, mg: toGain(master), off, fxSound, vpause });
 
   function renderLink() {
     const el = $('.link', root);
@@ -271,9 +271,14 @@ export async function mountPresent(root, id) {
   paintHints(root, 'present');
   const tick = setInterval(() => { $('.clock', root).textContent = fmtClock(t0 ? (Date.now() - t0) / 1000 : 0); }, 500);
 
+  // 진행 화면 탭을 닫으면 방송 화면의 소리·영상도 꺼지게 서버에 알린다(새로고침이면 서버가 기다렸다가 그대로 이어 간다)
+  const onHide = (e) => { if (!e.persisted) link.beacon({ t: 'closing' }); };
+  window.addEventListener('pagehide', onHide);
+
   renderLink();
   go(0, { first: true });
   return async () => {
+    window.removeEventListener('pagehide', onHide);
     clearInterval(tick);
     unbind();
     await link.send({ t: 'state', idle: true });

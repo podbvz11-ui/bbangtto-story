@@ -5,9 +5,13 @@ import { MediaStore } from './media.js';
 import { createStage, effectiveBgm, setCustomThemes } from './stage.js';
 import { connect } from './link.js';
 
+// 전체 음량의 실제 소리 크기. 새 진행 화면은 mg(귀에 맞춘 값)를 보내고, 예전 진행 화면은 master만 보낸다(그대로 소리 크기).
+const gainOf = (m) => Math.max(0, Math.min(1, +(m?.mg ?? m?.master ?? 0.8) || 0));
+
 function makeAudio(getMedia) {
   let cur = null; // { id, el, vol }
   let master = 0.8, paused = false;
+  const sfxs = new Set(); // 울리고 있는 효과음
   const fade = (el, to, ms, done) => {
     clearInterval(el._f);
     const from = el.volume, t0 = performance.now();
@@ -39,8 +43,19 @@ function makeAudio(getMedia) {
       cur = { id: target.id, el, vol: target.volume };
       return paused ? Promise.resolve() : start(cur);
     },
-    sfx(url) { const a = new Audio(url); a.volume = master; return a.play(); },
-    stop() { if (cur) { const old = cur.el; fade(old, 0, 800, () => old.pause()); cur = null; } },
+    sfx(url) {
+      const a = new Audio(url);
+      a.volume = master;
+      sfxs.add(a);
+      a.onended = a.onerror = () => sfxs.delete(a);
+      return a.play();
+    },
+    // 방송을 끄면 배경음뿐 아니라 아직 울리고 있는 효과음도 멈춘다
+    stop() {
+      if (cur) { const old = cur.el; fade(old, 0, 800, () => old.pause()); cur = null; }
+      for (const a of sfxs) { const el = a; fade(el, 0, 300, () => el.pause()); }
+      sfxs.clear();
+    },
   };
 }
 
@@ -107,15 +122,19 @@ export async function mountStageView(root) {
   const blocked = (e) => {
     if (e?.name !== 'NotAllowedError') return;
     unlock.hidden = false;
-    window.addEventListener('pointerdown', () => { unlock.hidden = true; if (last) audio.set(effectiveBgm(stage.story, last.index), { master: last.master, paused: last.bgmPaused }).catch(() => {}); }, { once: true });
+    window.addEventListener('pointerdown', () => { unlock.hidden = true; if (last) audio.set(effectiveBgm(stage.story, last.index), { master: gainOf(last), paused: last.bgmPaused }).catch(() => {}); }, { once: true });
   };
 
   async function apply(m) {
     if (m.idle) {
       audio.stop();
+      // 숨기기만 하면 영상(파일·유튜브)이 뒤에서 계속 재생되어 소리가 난다 → 무대를 통째로 치운다
+      stage?.destroy();
+      stage = null; media = null; key = '';
       host.hidden = true;
       unlock.hidden = true;
       last = null; shown = null;
+      if (updateReady) location.reload(); // 방송 중에 미뤄 둔 새 버전 적용
       return;
     }
     const k = m.storyId + ':' + m.rev;
@@ -133,7 +152,8 @@ export async function mountStageView(root) {
     }
     host.hidden = false;
     stage.fit(); // 숨겨진 동안에는 크기를 잴 수 없으므로, 보이게 한 직후 다시 맞춘다
-    fxCfg = { on: m.fxSound !== false, master: m.master ?? 0.8 };
+    fxCfg = { on: m.fxSound !== false, master: gainOf(m) };
+    stage.volume(fxCfg.master); // 영상 소리도 전체 음량을 따른다
     const first = shown === null;
     const moved = shown !== m.index;
     if (moved) {
@@ -147,7 +167,7 @@ export async function mountStageView(root) {
     stage.hold(!!m.vpause);
     last = m;
     // TV가 꺼지면 배경음도 함께 잦아든다
-    audio.set(effectiveBgm(stage.story, m.index), { master: m.master ?? 0.8, paused: !!m.bgmPaused || !!m.off }).catch(blocked);
+    audio.set(effectiveBgm(stage.story, m.index), { master: gainOf(m), paused: !!m.bgmPaused || !!m.off }).catch(blocked);
   }
 
   const link = connect('stage', (m) => {
@@ -159,14 +179,16 @@ export async function mountStageView(root) {
 
   // 방송 프로그램의 브라우저 소스는 한 번 열리면 계속 떠 있으므로, 사이트가 고쳐지면 스스로 다시 불러온다
   const FILES = ['index.html', 'css/stage.css', 'css/app.css', 'js/main.js', 'js/stage.js', 'js/stageview.js', 'js/link.js', 'js/db.js', 'js/media.js'];
-  let stamp = null;
+  let stamp = null, updateReady = false;
   async function checkVersion() {
     try {
       const parts = await Promise.all(FILES.map((f) => fetch(f, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : ''))));
       let h = 0;
       for (const t of parts) { h = (h * 31 + t.length) | 0; for (let i = 0; i < t.length; i += 7) h = (h * 31 + t.charCodeAt(i)) | 0; }
       if (stamp === null) stamp = h;
-      else if (stamp !== h) location.reload();
+      // 방송(이야기 진행) 중에는 절대 새로 고치지 않는다: 화면이 깜빡이고 배경음이 처음부터 다시 나온다.
+      // 진행이 끝나 화면이 비어 있을 때만 새 버전으로 바꾼다.
+      else if (stamp !== h) { updateReady = true; if (host.hidden) location.reload(); }
     } catch { /* 서버가 잠시 꺼져 있으면 다음에 다시 확인 */ }
   }
   // 공유 주소로 연 다른 스트리머의 소스는 확인하지 않는다(진행하는 쪽 인터넷을 아끼고, 프로그램이 바뀌면 어차피 주소도 새로 받는다)

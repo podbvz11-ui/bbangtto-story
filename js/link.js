@@ -44,5 +44,10 @@ export function connect(role, onMsg) {
     };
   };
   open();
-  return { send, close() { closed = true; clearTimeout(retry); es?.close(); } };
+  return {
+    send,
+    // 탭이 닫히는 순간에도 전해지는 신호(보통 fetch는 닫히면서 끊길 수 있다)
+    beacon(msg) { try { navigator.sendBeacon('/api/msg', JSON.stringify({ from: cid, msg })); } catch {} },
+    close() { closed = true; clearTimeout(retry); es?.close(); },
+  };
 }
