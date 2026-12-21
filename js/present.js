@@ -17,7 +17,7 @@ export async function mountPresent(root, id) {
   let index = 0, revealed = false, black = false, bgmPaused = false, off = false, vpause = false, vstat = null;
   let fxSound = localStorage.getItem('bbangtto.fxSound') !== '0';
   let master = +(localStorage.getItem('bbangtto.master') ?? 0.8);
-  let t0 = null, stages = 0;
+  let t0 = null, stages = 0, remoteStages = 0;
 
   root.innerHTML = `
     <header class="bar">
@@ -129,6 +129,7 @@ export async function mountPresent(root, id) {
     if (m.t === 'vstat') { if (m.index === index) { vstat = m; renderVideo(); } return; }
     if (m.t === 'presence') {
       stages = m.stages;
+      remoteStages = m.remote || 0;
       renderLink();
       renderVideo();
       if (!ready) {
@@ -142,7 +143,7 @@ export async function mountPresent(root, id) {
 
   function renderLink() {
     const el = $('.link', root);
-    el.textContent = stages ? `● 방송 소스 연결됨${stages > 1 ? ' ×' + stages : ''}` : '○ 방송 소스 없음';
+    el.textContent = stages ? `● 방송 소스 연결됨${stages > 1 ? ' ×' + stages : ''}${remoteStages ? ` (공유 ${remoteStages})` : ''}` : '○ 방송 소스 없음';
     el.classList.toggle('ok', stages > 0);
   }
   function renderBgm() {

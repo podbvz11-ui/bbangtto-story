@@ -169,8 +169,10 @@ export async function mountStageView(root) {
       else if (stamp !== h) location.reload();
     } catch { /* 서버가 잠시 꺼져 있으면 다음에 다시 확인 */ }
   }
-  checkVersion();
-  const verT = setInterval(checkVersion, 15000);
+  // 공유 주소로 연 다른 스트리머의 소스는 확인하지 않는다(진행하는 쪽 인터넷을 아끼고, 프로그램이 바뀌면 어차피 주소도 새로 받는다)
+  const remote = !['localhost', '127.0.0.1'].includes(location.hostname);
+  if (!remote) checkVersion();
+  const verT = remote ? 0 : setInterval(checkVersion, 15000);
   // 영상 장면이면 재생 위치를 진행 화면에 알려 준다
   const vT = setInterval(() => {
     const info = !host.hidden && last && stage?.mediaInfo();

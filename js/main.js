@@ -6,8 +6,12 @@ import { mountStageView } from './stageview.js';
 let app = document.getElementById('app');
 let cleanup = null;
 
+// 공유 주소(다른 스트리머의 브라우저 소스)로 열린 경우에는 방송 화면만 보여 준다
+const REMOTE = !['localhost', '127.0.0.1'].includes(location.hostname);
+
 async function route() {
-  const [, view = '', param = ''] = location.hash.split('/');
+  let [, view = '', param = ''] = location.hash.split('/');
+  if (REMOTE) [view, param] = ['stage', ''];
   await cleanup?.();
   cleanup = null;
   // 화면을 바꿀 때마다 그릇을 새로 만든다. 그러지 않으면 이전 화면이 걸어 둔 클릭 처리가 쌓여서

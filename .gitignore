@@ -2,3 +2,4 @@ data/
 node.exe
 .update/
 *.tmp
+cloudflared.exe

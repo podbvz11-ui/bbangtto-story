@@ -13,7 +13,7 @@ export async function mountLibrary(root) {
       <div class="brand"><span class="lamp"></span><div><h1>빵또스토리</h1><p>이야기를 미리 엮어 두고, 방송에서는 넘기기만 하세요.</p></div></div>
       <div class="row"><button class="btn ghost" data-act="keys">단축키</button><button class="btn" data-act="import">가져오기 <span data-key="import"></span></button><button class="btn primary" data-act="new">+ 새 이야기 <span data-key="new"></span></button></div>
     </header>
-    <section class="srcbar"><div><b>방송 소스 주소</b><span class="dim">OBS·FreecShot의 브라우저 소스에 넣는 주소 (1920×1080)</span></div><code>${STAGE_URL}</code><button class="btn primary" data-act="copyurl">주소 복사</button><button class="btn" data-act="srchelp">연결 방법</button></section>
+    <section class="srcbar"><div><b>방송 소스 주소</b><span class="dim">OBS·FreecShot의 브라우저 소스에 넣는 주소 (1920×1080) · 이 PC 전용</span></div><code>${STAGE_URL}</code><button class="btn primary" data-act="copyurl">주소 복사</button><button class="btn" data-act="srchelp">연결 방법 · 다른 스트리머와 공유</button></section>
     <main class="lib-grid"></main>
     <footer class="lib-foot">이야기와 자료는 이 PC의 빵또스토리 폴더(data)에 저장됩니다. <b>내보내기</b>로 파일 하나로 백업하거나 다른 PC로 옮길 수 있습니다. <span class="ver"></span></footer>`;
   fetch('/manifest.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((m) => { const v = root.querySelector('.ver'); if (m?.version && v) v.textContent = '· 버전 ' + m.version; }).catch(() => {});
